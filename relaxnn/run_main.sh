@@ -2,17 +2,19 @@
 
 set -euo pipefail
 
-export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-1}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python}"
-TIMESTAMP="$(date +"%Y-%m-%dT%H-%M-%S")"
+CONFIG_PATH="${CONFIG_PATH:-${SCRIPT_DIR}/config/burgers.py}"
+MODEL="${MODEL:-burgers}"
+RUN_ID="${RUN_ID:-$(date +"%Y-%m-%dT%H-%M-%S")}"
+TORCH_SEED="${TORCH_SEED:-1}"
 
 "${PYTHON_BIN}" -m relaxnn.main \
-    --config="${SCRIPT_DIR}/config/burgers.py" \
-    --config.model="burgers" \
-    --config.root_dir="${REPO_ROOT}/_output/relaxnn/burgers/riemann" \
-    --config.torch_seed=1 \
-    --config.timestamp="${TIMESTAMP}" \
-    --alsologtostderr="true"
+    --config="${CONFIG_PATH}" \
+    --config.model="${MODEL}" \
+    --config.torch_seed="${TORCH_SEED}" \
+    --config.timestamp="${RUN_ID}" \
+    --alsologtostderr="true" \
+    "$@"

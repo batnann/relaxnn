@@ -3,6 +3,7 @@ import math
 import torch
 from ml_collections import ConfigDict
 from shared.model import basic
+from torch.func import jacrev, vmap
 
 
 class BurgersNet(torch.nn.Module):
@@ -21,32 +22,23 @@ class BurgersNet(torch.nn.Module):
     def forward(self, x):
         return self._u(x)
 
-    def q(self, t, x):
-        inputs = torch.cat([t, x], dim=-1)
-        return self._u(inputs)
-
-    def f(self, t, x):
-        u = self.q(t, x)
-        return 0.5 * u**2
-
     def flux(self, x):
         u = self.forward(x)
         return 0.5 * u**2
 
     def interior_loss(self, x):
         x = x.to(torch.float32)
-        u = self.forward(x)
-        grad_u = torch.autograd.grad(
-            outputs=u,
-            inputs=x,
-            grad_outputs=torch.ones_like(u),
-            create_graph=True,
-            retain_graph=True,
-        )[0]
-        u_t = grad_u[:, 0:1]
-        u_x = grad_u[:, 1:2]
-        flux_x = u * u_x
-        L_eq = self.loss_fn(u_t, -flux_x)
+        tt, xx = x.hsplit(2)
+        
+        def q_fn(t, x_coord):
+            return self.forward(torch.cat([t, x_coord], dim=-1))
+
+        def f_fn(t, x_coord):
+            return self.flux(torch.cat([t, x_coord], dim=-1))
+
+        q_t = vmap(jacrev(q_fn, argnums=0), in_dims=(0, 0))(tt, xx).squeeze(-1)
+        f_x = vmap(jacrev(f_fn, argnums=1), in_dims=(0, 0))(tt, xx).squeeze(-1)
+        L_eq = self.loss_fn(q_t, -f_x)
         L_flux = torch.zeros((), device=x.device, dtype=x.dtype)
         return L_eq, L_flux
 
