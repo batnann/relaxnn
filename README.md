@@ -35,7 +35,7 @@ source "$HOME/.local/bin/env"
 Clone the repository and install the dependencies recorded in `uv.lock`:
 
 ```bash
-git clone https://github.com/zhounan-sjtu/relaxnn.git
+git clone https://github.com/batnann/relaxnn.git
 cd relaxnn
 uv python install 3.13
 uv sync --locked
@@ -63,7 +63,7 @@ MPLBACKEND=Agg CUDA_VISIBLE_DEVICES=0 uv run python -m relaxnn.evaluate \
 
 Replace `path/to/run` with the training output directory, for example `_output/relaxnn/burgers/sine/collection_points/5000/<timestamp>`. Plots are saved in its `slice_pool/` folder.
 
-Reference data: [Clawpack](https://www.clawpack.org/), with details in [data information.txt](data/clawpack_data/data%20information.txt). WPINN code: [wpinn branch](https://github.com/zhounan-sjtu/relaxnn/tree/wpinn).
+Reference data: [Clawpack](https://www.clawpack.org/), with details in [data information.txt](data/clawpack_data/data%20information.txt). WPINN code: [wpinn branch](https://github.com/batnann/relaxnn/tree/wpinn).
 
 Citation
 -------
@@ -83,7 +83,7 @@ Citation
 Authors
 -------
 
-* Nan Zhou | [@batnan](https://github.com/zhounan-sjtu)
+* Nan Zhou | [@batnann](https://github.com/batnann)
 * Zheng Ma | [@wudyma](https://github.com/wudyma)
 
 
