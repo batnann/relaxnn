@@ -26,12 +26,12 @@ This code has been tested and confirmed to work with the following versions:
 
 Install RelaxNN with the following commands:
 
-`git clone git@github.com:zhounan-sjtu/relaxnn.git`
+`git clone git@github.com:batnann/relaxnn.git`
 
 We recommend using `uv` to manage the experiment environment:
 
 ```bash
-git clone git@github.com:zhounan-sjtu/relaxnn.git
+git clone git@github.com:batnann/relaxnn.git
 cd relaxnn
 uv python install 3.12
 uv sync
@@ -86,7 +86,7 @@ Citation
 Authors
 -------
 
-* Nan Zhou | [@batnan](https://github.com/zhounan-sjtu)
+* Nan Zhou | [@batnann](https://github.com/batnann)
 * Zheng Ma | [@wudyma](https://github.com/wudyma)
 
 
