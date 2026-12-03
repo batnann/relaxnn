@@ -43,46 +43,24 @@ The reference data needed by the default configurations are included in `data/cl
 Quickstart
 -----
 
-First, check the training pipeline with a two-epoch Burgers sine run on the CPU:
-
-```bash
-RUN_ID="smoke-$(date +%Y%m%d-%H%M%S)"
-CUDA_VISIBLE_DEVICES=-1 RUN_ID="$RUN_ID" uv run bash relaxnn/run_main.sh \
-    --config.TrainConfig.epochs=2 \
-    --config.TrainConfig.history_every=1 \
-    --config.TrainConfig.log_every=1
-```
-
-This short run checks that the code executes; it does not reproduce the paper's accuracy. The script defaults to `relaxnn/config/burgers.py`, model `burgers`, and random seed `1`.
-
-The run directory contains `config.json`, `history.csv`, training logs, and the final checkpoint under `model_state_dict/`. For the short run above, evaluate that checkpoint in the same terminal:
-
-```bash
-RUN_DIR="_output/relaxnn/burgers/sine/collection_points/5000/$RUN_ID"
-MPLBACKEND=Agg CUDA_VISIBLE_DEVICES=-1 uv run python -m relaxnn.evaluate \
-    "$RUN_DIR" --target_t 0.5 --checkpoint_epoch 2
-```
-
-The comparison plot is saved to `$RUN_DIR/slice_pool/epoch_2_t_0.5.png`. `--target_t` is required; omit `--checkpoint_epoch` to select the latest checkpoint. `history.csv` records training losses, MAE, and relative L2 error.
-
-To run the full default experiment (300,000 epochs) on the first NVIDIA GPU:
+Train the Burgers sine example:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 uv run bash relaxnn/run_main.sh
 ```
 
-Set `CUDA_VISIBLE_DEVICES` to the GPU index available on your machine, or to `-1` to use the CPU. Set it explicitly when using the shell scripts, which otherwise default to GPU index `3`. GPU execution also requires an NVIDIA driver compatible with the installed PyTorch build.
+Training settings are in `relaxnn/config/burgers.py`. Set `CUDA_VISIBLE_DEVICES=-1` to use the CPU.
 
-To select another configuration, use `CONFIG_PATH` and `MODEL`, for example:
+Evaluate the latest checkpoint:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 CONFIG_PATH=relaxnn/config/euler.py MODEL=euler_v3 \
-    uv run bash relaxnn/run_main.sh
+MPLBACKEND=Agg CUDA_VISIBLE_DEVICES=0 uv run python -m relaxnn.evaluate \
+    path/to/run --target_t 0.5
 ```
 
-Output paths, model settings, and training schedules are defined in the selected configuration file. Evaluation requires the run directory containing `config.json` and a saved checkpoint.
+Replace `path/to/run` with the training output directory, for example `_output/relaxnn/burgers/sine/collection_points/5000/<timestamp>`. Plots are saved in its `slice_pool/` folder.
 
-Reference data were generated with [Clawpack](https://www.clawpack.org/). Dataset parameters and column descriptions are in [data information.txt](data/clawpack_data/data%20information.txt). The optional WPINN implementation is maintained on the [wpinn branch](https://github.com/zhounan-sjtu/relaxnn/tree/wpinn).
+Reference data: [Clawpack](https://www.clawpack.org/), with details in [data information.txt](data/clawpack_data/data%20information.txt). WPINN code: [wpinn branch](https://github.com/zhounan-sjtu/relaxnn/tree/wpinn).
 
 Citation
 -------
