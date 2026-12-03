@@ -1,0 +1,430 @@
+import csv
+from pathlib import Path
+
+import numpy as np
+import torch
+from absl import logging
+from ml_collections import ConfigDict
+
+_LOSS_TERM_NAMES = (
+    "total",
+    "res_loss",
+    "flux_loss",
+    "u_ic",
+    "F_ic",
+    "u_bc",
+    "F_bc",
+)
+
+
+def train(
+    device: torch.device,
+    datagenerator,
+    x_test: np.array,
+    q_test: np.array,
+    model: torch.nn.Module,
+    config: ConfigDict,
+    csv_path: Path,
+    model_dir: Path,
+    lr_dir: Path,
+):
+    int_weights = torch.tensor(config.int_weights, dtype=torch.float32).to(device)
+    history_every = getattr(config, "history_every", 1000)
+    log_every = getattr(config, "log_every", 1000)
+
+    x_test = torch.tensor(x_test, dtype=torch.float32).to(device)
+    q_test = torch.tensor(q_test, dtype=torch.float32).to(device)
+
+    logging.info("Created the csv file")
+    logging.info("----------Start training-----------")
+
+    optimization_schedule = _build_optimization_schedule(model, config)
+    active_phase = _phase_for_epoch(optimization_schedule, 0)
+    optimizer = active_phase["optimizer"]
+    loss_step = _build_loss_step(model, config, int_weights)
+
+    initial_terms = _loss_values_to_terms(loss_step(*datagenerator.samples()))
+    history_terms = _resolve_history_terms(config, initial_terms)
+    _write_history_header(csv_path, history_terms)
+    _record_state(
+        epoch=0,
+        total_epochs=config.epochs,
+        loss_terms=initial_terms,
+        model=model,
+        x_test=x_test,
+        q_test=q_test,
+        optimizer=optimizer,
+        csv_path=csv_path,
+        model_dir=model_dir,
+        lr_dir=lr_dir,
+        history_every=history_every,
+        log_every=log_every,
+        history_terms=history_terms,
+    )
+
+    for epoch in range(1, config.epochs + 1):
+        active_phase = _phase_for_epoch(optimization_schedule, epoch)
+        optimizer = active_phase["optimizer"]
+        scheduler = active_phase["scheduler"]
+        scheduler_every = active_phase["scheduler_every"]
+        batch = datagenerator.samples()
+        if active_phase["mode"] == "Adam":
+            optimizer.zero_grad(set_to_none=True)
+            loss_values = loss_step(*batch)
+            loss_values[0].backward()
+            optimizer.step()
+            loss_terms = _loss_values_to_terms(loss_values)
+            if scheduler is not None and epoch % scheduler_every == 0:
+                scheduler.step()
+        elif active_phase["mode"] == "LBFGS":
+            closure_cache = {}
+
+            def closure():
+                optimizer.zero_grad(set_to_none=True)
+                current_values = loss_step(*batch)
+                current_values[0].backward()
+                closure_cache["values"] = _detach_loss_values(current_values)
+                return current_values[0]
+
+            optimizer.step(closure)
+            loss_terms = _loss_values_to_terms(closure_cache["values"])
+        else:
+            raise ValueError("other optimizer have not been implemented")
+
+        _record_state(
+            epoch=epoch,
+            total_epochs=config.epochs,
+            loss_terms=loss_terms,
+            model=model,
+            x_test=x_test,
+            q_test=q_test,
+            optimizer=optimizer,
+            csv_path=csv_path,
+            model_dir=model_dir,
+            lr_dir=lr_dir,
+            history_every=history_every,
+            log_every=log_every,
+            history_terms=history_terms,
+        )
+
+
+def _build_optimization_schedule(model: torch.nn.Module, config: ConfigDict):
+    if config.optimizer == "Adam":
+        scheduler_every = _resolve_scheduler_every(
+            getattr(config, "scheduler_every", 1000)
+        )
+        optimizer, scheduler = _build_adam_optimizer(
+            model=model,
+            lr=config.lr,
+            decay=getattr(config, "decay", "Exponential"),
+            decay_rate=getattr(config, "decay_rate", 0.99),
+            total_epochs=config.epochs,
+            scheduler_every=scheduler_every,
+            scheduler_config=config,
+        )
+        return [
+            dict(
+                mode="Adam",
+                start_epoch=1,
+                end_epoch=config.epochs,
+                optimizer=optimizer,
+                scheduler=scheduler,
+                scheduler_every=scheduler_every,
+            )
+        ]
+
+    if config.optimizer == "LBFGS":
+        optimizer = _build_lbfgs_optimizer(
+            model=model,
+            lr=config.lr,
+            config=config,
+        )
+        return [
+            dict(
+                mode="LBFGS",
+                start_epoch=1,
+                end_epoch=config.epochs,
+                optimizer=optimizer,
+                scheduler=None,
+                scheduler_every=None,
+            )
+        ]
+
+    if config.optimizer == "Adam_LBFGS":
+        adam_epochs = int(getattr(config, "adam_epochs", 0))
+        if adam_epochs <= 0 or adam_epochs >= config.epochs:
+            raise ValueError(
+                "Adam_LBFGS requires adam_epochs between 1 and epochs-1, got {}".format(
+                    adam_epochs
+                )
+            )
+
+        adam_scheduler_every = _resolve_scheduler_every(
+            getattr(
+                config,
+                "adam_scheduler_every",
+                getattr(config, "scheduler_every", 1000),
+            )
+        )
+        adam_optimizer, adam_scheduler = _build_adam_optimizer(
+            model=model,
+            lr=getattr(config, "adam_lr", 1e-3),
+            decay=getattr(config, "adam_decay", getattr(config, "decay", "Exponential")),
+            decay_rate=getattr(
+                config, "adam_decay_rate", getattr(config, "decay_rate", 0.99)
+            ),
+            total_epochs=adam_epochs,
+            scheduler_every=adam_scheduler_every,
+            scheduler_config=config,
+        )
+        lbfgs_optimizer = _build_lbfgs_optimizer(
+            model=model,
+            lr=getattr(config, "lbfgs_lr", 1.0),
+            config=config,
+        )
+        return [
+            dict(
+                mode="Adam",
+                start_epoch=1,
+                end_epoch=adam_epochs,
+                optimizer=adam_optimizer,
+                scheduler=adam_scheduler,
+                scheduler_every=adam_scheduler_every,
+            ),
+            dict(
+                mode="LBFGS",
+                start_epoch=adam_epochs + 1,
+                end_epoch=config.epochs,
+                optimizer=lbfgs_optimizer,
+                scheduler=None,
+                scheduler_every=None,
+            ),
+        ]
+
+    raise ValueError("other optimizer have not been implemented")
+
+
+def _build_adam_optimizer(
+    model: torch.nn.Module,
+    lr: float,
+    decay: str,
+    decay_rate: float,
+    total_epochs: int,
+    scheduler_every: int,
+    scheduler_config: ConfigDict,
+):
+    optimizer = torch.optim.Adam(params=model.parameters(), lr=lr)
+    decay_name = str(decay).strip().lower()
+    if decay_name == "exponential":
+        scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=decay_rate)
+    elif decay_name in {"cosine", "cosineannealing", "cosine_annealing"}:
+        t_max = int(
+            getattr(scheduler_config, "cosine_t_max", 0)
+            or _default_cosine_t_max(
+                total_epochs=total_epochs,
+                scheduler_every=scheduler_every,
+            )
+        )
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            T_max=max(1, t_max),
+            eta_min=float(getattr(scheduler_config, "cosine_eta_min", 0.0)),
+        )
+    elif decay_name in {"none", "constant"}:
+        scheduler = None
+    else:
+        raise ValueError("other decay have not been implemented")
+    return optimizer, scheduler
+
+
+def _resolve_scheduler_every(value):
+    return max(1, int(value))
+
+
+def _default_cosine_t_max(total_epochs: int, scheduler_every: int):
+    return max(1, (int(total_epochs) + int(scheduler_every) - 1) // int(scheduler_every))
+
+
+def _build_lbfgs_optimizer(
+    model: torch.nn.Module,
+    lr: float,
+    config: ConfigDict,
+):
+    line_search_fn = getattr(config, "lbfgs_line_search_fn", None)
+    if isinstance(line_search_fn, str) and line_search_fn.lower() == "none":
+        line_search_fn = None
+    return torch.optim.LBFGS(
+        model.parameters(),
+        lr=lr,
+        max_iter=getattr(config, "lbfgs_max_iter", 1),
+        max_eval=getattr(config, "lbfgs_max_eval", None),
+        history_size=getattr(config, "lbfgs_history_size", 100),
+        tolerance_grad=getattr(config, "lbfgs_tolerance_grad", 1e-7),
+        tolerance_change=getattr(config, "lbfgs_tolerance_change", 1e-9),
+        line_search_fn=line_search_fn,
+    )
+
+
+def _build_loss_step(
+    model: torch.nn.Module,
+    config: ConfigDict,
+    int_weights: torch.Tensor,
+):
+    ratio = config.ratio
+    res_weight = float(ratio[0])
+    flux_weight = float(ratio[1])
+    u_ic_weight = float(ratio[2])
+    u_bc_weight = float(ratio[3])
+
+    def loss_step(x_int: torch.Tensor, x_ic: torch.Tensor, x_bc: torch.Tensor):
+        x_int = _prepare_batch_tensor(x_int)
+        x_ic = _prepare_batch_tensor(x_ic)
+        x_bc = _prepare_batch_tensor(x_bc)
+        res_loss, flux_loss = model.interior_loss(x_int, int_weights)
+        u_ic_loss, F_ic_loss = model.init_loss(x_ic)
+        u_bc_loss, F_bc_loss = model.bc_loss(x_bc)
+        total_loss = (
+            res_weight * res_loss
+            + flux_weight * flux_loss
+            + u_ic_weight * u_ic_loss
+            + u_bc_weight * u_bc_loss
+        )
+        return (
+            total_loss,
+            res_loss,
+            flux_loss,
+            u_ic_loss,
+            F_ic_loss,
+            u_bc_loss,
+            F_bc_loss,
+        )
+
+    return torch.compile(
+        loss_step,
+        mode="reduce-overhead",
+        fullgraph=False,
+        dynamic=False,
+    )
+
+
+def _record_state(
+    epoch: int,
+    total_epochs: int,
+    loss_terms,
+    model: torch.nn.Module,
+    x_test: torch.Tensor,
+    q_test: torch.Tensor,
+    optimizer,
+    csv_path: Path,
+    model_dir: Path,
+    lr_dir: Path,
+    history_every: int,
+    log_every: int,
+    history_terms: list[str],
+):
+    should_write_history = epoch % history_every == 0
+    should_log = epoch % log_every == 0
+    should_checkpoint = epoch == total_epochs
+
+    if not (should_write_history or should_log or should_checkpoint):
+        return
+
+    mae, l2re = _evaluate_test_metrics(model, x_test, q_test)
+
+    lr = optimizer.param_groups[0]["lr"]
+
+    row = [epoch, _to_float(loss_terms["total"])]
+    for name in history_terms:
+        row.append(_to_float(loss_terms[name]))
+    row.extend([_to_float(mae), _to_float(l2re), lr])
+
+    if should_write_history:
+        with open(csv_path, "a+", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(row)
+
+    if should_log:
+        loss_log = " | ".join(
+            "{} : {}".format(name, _to_float(loss_terms[name])) for name in history_terms
+        )
+        logging.info(
+            "epoch : {}  | total : {} | {} | lr : {} | MAE : {} | L2RE : {}".format(
+                epoch,
+                _to_float(loss_terms["total"]),
+                loss_log,
+                lr,
+                _to_float(mae),
+                _to_float(l2re),
+            )
+        )
+
+    if should_checkpoint:
+        checkpoint_name = "model_{:02d}".format(epoch)
+        torch.save(model.state_dict(), model_dir / checkpoint_name)
+        torch.save(optimizer.state_dict(), lr_dir / checkpoint_name)
+
+
+def _evaluate_test_metrics(
+    model: torch.nn.Module, x_test: torch.Tensor, q_test: torch.Tensor
+):
+    with torch.inference_mode():
+        q_pred = model(x_test)
+    mae = torch.nn.L1Loss()(q_test, q_pred)
+    error_norm = torch.linalg.vector_norm((q_pred - q_test).reshape(-1), ord=2)
+    reference_norm = torch.linalg.vector_norm(q_test.reshape(-1), ord=2)
+    l2re = error_norm / reference_norm
+    return mae, l2re
+
+
+def _detach_loss_values(loss_values):
+    detached = []
+    for value in loss_values:
+        if isinstance(value, torch.Tensor):
+            detached.append(value.detach())
+        else:
+            detached.append(value)
+    return tuple(detached)
+
+
+def _loss_values_to_terms(loss_values):
+    return dict(zip(_LOSS_TERM_NAMES, loss_values, strict=True))
+
+
+def _to_float(value):
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().item()
+    return float(value)
+
+
+def _prepare_batch_tensor(x: torch.Tensor):
+    return x.requires_grad_(True)
+
+
+def _resolve_history_terms(config: ConfigDict, loss_terms: dict):
+    if hasattr(config, "history_terms"):
+        history_terms = list(config.history_terms)
+    else:
+        history_terms = [name for name in loss_terms.keys() if name != "total"]
+
+    missing_terms = [name for name in history_terms if name not in loss_terms]
+    if missing_terms:
+        raise KeyError(
+            "History terms {} not found in model outputs".format(missing_terms)
+        )
+    return history_terms
+
+
+def _write_history_header(csv_path: Path, history_terms: list[str]):
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["epoch", "total", *history_terms, "MAE", "L2RE", "lr"])
+
+
+def _phase_for_epoch(schedule: list[dict], epoch: int):
+    if epoch == 0:
+        return schedule[0]
+
+    for phase in schedule:
+        if phase["start_epoch"] <= epoch <= phase["end_epoch"]:
+            return phase
+    raise ValueError("No optimization phase configured for epoch {}".format(epoch))

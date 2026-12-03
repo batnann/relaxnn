@@ -2,7 +2,7 @@ import math
 
 import torch
 from ml_collections import ConfigDict
-from model import basic
+from relaxnn.model import basic
 from torch.func import jacrev, vmap
 
 
@@ -10,10 +10,16 @@ class BurgersNet(torch.nn.Module):
     def __init__(self, config: ConfigDict):
         super().__init__()
         self._u = basic.Net(
-            config.layer_sizes[0], config.activation[0], config.configuration[0]
+            config.layer_sizes[0],
+            config.activation[0],
+            config.configuration[0],
+            initialization=config.initialization[0],
         )
         self._flux_u2 = basic.Net(
-            config.layer_sizes[1], config.activation[1], config.configuration[1]
+            config.layer_sizes[1],
+            config.activation[1],
+            config.configuration[1],
+            initialization=config.initialization[1],
         )
         if config.loss == "MSE":
             self.loss_fn = basic.PDElossfn()
@@ -39,7 +45,8 @@ class BurgersNet(torch.nn.Module):
         u = self._u(x)
         return 0.5 * u**2
 
-    def interior_loss(self, x, weights=[1.0, 1.0]):
+    def interior_loss(self, x, weights=None):
+        del weights
         x = x.to(torch.float32)
         tt, xx = x.hsplit(2)
         q_t = vmap(jacrev(self.q, argnums=0), in_dims=(0, 0))(tt, xx)

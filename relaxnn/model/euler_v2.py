@@ -1,28 +1,42 @@
-import math
-
 import torch
 from ml_collections import ConfigDict
-from model import basic
 from torch.func import jacrev, vmap
+
+from relaxnn.model import basic
 
 
 class EulerNet(torch.nn.Module):
     def __init__(self, config: ConfigDict):
         super().__init__()
         self._rho = basic.Net(
-            config.layer_sizes[0], config.activation[0], config.configuration[0]
+            config.layer_sizes[0],
+            config.activation[0],
+            config.configuration[0],
+            config.initialization[0],
         )
         self._u = basic.Net(
-            config.layer_sizes[0], config.activation[0], config.configuration[0]
+            config.layer_sizes[0],
+            config.activation[0],
+            config.configuration[0],
+            config.initialization[0],
         )
         self._p = basic.Net(
-            config.layer_sizes[0], config.activation[0], config.configuration[0]
+            config.layer_sizes[0],
+            config.activation[0],
+            config.configuration[0],
+            config.initialization[0],
         )
         self._flux_rhou2p = basic.Net(
-            config.layer_sizes[1], config.activation[1], config.configuration[1]
+            config.layer_sizes[1],
+            config.activation[1],
+            config.configuration[1],
+            config.initialization[1],
         )
         self._flux_uEp = basic.Net(
-            config.layer_sizes[1], config.activation[1], config.configuration[1]
+            config.layer_sizes[1],
+            config.activation[1],
+            config.configuration[1],
+            config.initialization[1],
         )
         if config.loss == "MSE":
             self.loss_fn = basic.PDElossfn()
@@ -37,14 +51,13 @@ class EulerNet(torch.nn.Module):
         u = self._u(inputs)
         p = self._p(inputs)
         momentum = rho * u
-        energy = 0.5 * p + 0.5 * rho * u**2
+        energy = 2.5 * p + 0.5 * rho * u**2
         return torch.cat((rho, momentum, energy), dim=-1)
 
     def f(self, t, x):
         inputs = torch.hstack((t, x))
         rho = self._rho(inputs)
         u = self._u(inputs)
-        p = self._p(inputs)
         momentum = rho * u
         flux_rhou2p = self._flux_rhou2p(inputs)
         flux_uEp = self._flux_uEp(inputs)
@@ -57,7 +70,7 @@ class EulerNet(torch.nn.Module):
         rho = self._rho(x)
         u = self._u(x)
         p = self._p(x)
-        energy = 0.5 * p + 0.5 * rho * u**2
+        energy = 2.5 * p + 0.5 * rho * u**2
         rhou2p = rho * u**2 + p
         uEp = u * (energy + p)
         return torch.cat((rhou2p, uEp), dim=-1)
@@ -67,9 +80,9 @@ class EulerNet(torch.nn.Module):
         tt, xx = x.hsplit(2)
         q_t = vmap(jacrev(self.q, argnums=0), in_dims=(0, 0))(tt, xx)
         f_x = vmap(jacrev(self.f, argnums=1), in_dims=(0, 0))(tt, xx)
-        L_eq1 = self.loss_fn(q_t[:, :, 0:1], -f_x[:, :, 0:1])
-        L_eq2 = self.loss_fn(q_t[:, :, 1:2], -f_x[:, :, 1:2])
-        L_eq3 = self.loss_fn(q_t[:, :, 2:3], -f_x[:, :, 2:3])
+        L_eq1 = self.loss_fn(q_t[:, 0:1, :], -f_x[:, 0:1, :])
+        L_eq2 = self.loss_fn(q_t[:, 1:2, :], -f_x[:, 1:2, :])
+        L_eq3 = self.loss_fn(q_t[:, 2:3, :], -f_x[:, 2:3, :])
         flux = self.flux(x)
         flux_true = self.flux_true(x)
         L_flux1 = self.loss_fn(flux[:, 0:1], flux_true[:, 0:1])
