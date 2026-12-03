@@ -25,9 +25,12 @@ The verified Linux environment uses:
 * PyTorch 2.11.0
 * NumPy 2.4.4
 
-The project requires Python 3.12 or newer; `.python-version` selects Python 3.13 by default. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git first. The commands below use Bash and should be run from the repository root after cloning.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) on Linux or macOS:
 
-Training uses `torch.compile`, so a C++ compiler such as `g++` must be available. The first training run includes compilation time before the initial losses are logged.
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source "$HOME/.local/bin/env"
+```
 
 Clone the repository and install the dependencies recorded in `uv.lock`:
 
