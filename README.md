@@ -2,7 +2,7 @@
 Relaxation Neural Networks(RelaxNN)
 =============
 A deep learning framework for solving the nonlinear hyperbolic systems.  
-![image](https://github.com/mazhengcn/relaxation-nn/blob/main/fig/relaxation.png)
+![image](fig/relaxation.png)
 
 This repository contains the official implementation for the paper: [Capturing Shock Waves by Relaxation Neural Networks](https://arxiv.org/abs/2404.01163)
 
@@ -26,13 +26,13 @@ This code has been tested and confirmed to work with the following versions:
 
 Install RelaxNN with the following commands:
 
-`git clone git@github.com:mazhengcn/relaxation-nn.git `
+`git clone git@github.com:zhounan-sjtu/relaxnn.git`
 
 We recommend using `uv` to manage the experiment environment:
 
 ```bash
-git clone git@github.com:mazhengcn/relaxation-nn.git
-cd relaxation-nn
+git clone git@github.com:zhounan-sjtu/relaxnn.git
+cd relaxnn
 uv python install 3.12
 uv sync
 ```
