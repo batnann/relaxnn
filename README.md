@@ -87,7 +87,7 @@ Authors
 -------
 
 * Nan Zhou | [@batnan](https://github.com/zhounan-sjtu)
-* Zheng Ma | [@mazheng](https://github.com/mazhengcn)
+* Zheng Ma | [@wudyma](https://github.com/wudyma)
 
 
 License
