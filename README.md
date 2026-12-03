@@ -9,50 +9,80 @@ This repository contains the official implementation for the paper: [Capturing S
 Table of Contents
 -----------------
 
--   [Install & Setup](#install-&-setup)
+-   [Installation](#installation)
 -   [Quickstart](#quickstart)
 -   [Citation](#citation)
 -   [Authors](#authors)
 -   [License](#license)
 
 
-Install & Setup
+Installation
 ---------------
 
-This code has been tested and confirmed to work with the following versions:
-* PYTHON 3.12+
-* PYTORCH 2.11.0
-* NUMPY 2.4.4
+The verified Linux environment uses:
 
-Install RelaxNN with the following commands:
+* Python 3.13.9
+* PyTorch 2.11.0
+* NumPy 2.4.4
 
-`git clone git@github.com:zhounan-sjtu/relaxnn.git`
+The project requires Python 3.12 or newer; `.python-version` selects Python 3.13 by default. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git first. The commands below use Bash and should be run from the repository root after cloning.
 
-We recommend using `uv` to manage the experiment environment:
+Training uses `torch.compile`, so a C++ compiler such as `g++` must be available. The first training run includes compilation time before the initial losses are logged.
+
+Clone the repository and install the dependencies recorded in `uv.lock`:
 
 ```bash
-git clone git@github.com:zhounan-sjtu/relaxnn.git
+git clone https://github.com/zhounan-sjtu/relaxnn.git
 cd relaxnn
-uv python install 3.12
-uv sync
+uv python install 3.13
+uv sync --locked
 ```
 
-If your machine needs a specific CUDA build of PyTorch, keep the base `uv` workflow above and replace the default `torch` installation inside the environment with the wheel recommended by the official PyTorch selector.
+The reference data needed by the default configurations are included in `data/clawpack_data/`; a separate Clawpack installation is not required to run these examples.
 
 Quickstart
 -----
 
-To train our model, run:
+First, check the training pipeline with a two-epoch Burgers sine run on the CPU:
 
 ```bash
-uv run bash relaxnn/run_main.sh
+RUN_ID="smoke-$(date +%Y%m%d-%H%M%S)"
+CUDA_VISIBLE_DEVICES=-1 RUN_ID="$RUN_ID" uv run bash relaxnn/run_main.sh \
+    --config.TrainConfig.epochs=2 \
+    --config.TrainConfig.history_every=1 \
+    --config.TrainConfig.log_every=1
 ```
 
-You can also launch `main.py` directly with `uv run` and pass the config flags manually.
+This short run checks that the code executes; it does not reproduce the paper's accuracy. The script defaults to `relaxnn/config/burgers.py`, model `burgers`, and random seed `1`.
 
-Finally, to evaluate the model's performance, you can use `evaluate.py`.
+The run directory contains `config.json`, `history.csv`, training logs, and the final checkpoint under `model_state_dict/`. For the short run above, evaluate that checkpoint in the same terminal:
 
-Our reference data are obtained by Clawpack: <https://www.clawpack.org/>, the information about the reference data are described in `data information.txt` in `data` folder.
+```bash
+RUN_DIR="_output/relaxnn/burgers/sine/collection_points/5000/$RUN_ID"
+MPLBACKEND=Agg CUDA_VISIBLE_DEVICES=-1 uv run python -m relaxnn.evaluate \
+    "$RUN_DIR" --target_t 0.5 --checkpoint_epoch 2
+```
+
+The comparison plot is saved to `$RUN_DIR/slice_pool/epoch_2_t_0.5.png`. `--target_t` is required; omit `--checkpoint_epoch` to select the latest checkpoint. `history.csv` records training losses, MAE, and relative L2 error.
+
+To run the full default experiment (300,000 epochs) on the first NVIDIA GPU:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run bash relaxnn/run_main.sh
+```
+
+Set `CUDA_VISIBLE_DEVICES` to the GPU index available on your machine, or to `-1` to use the CPU. Set it explicitly when using the shell scripts, which otherwise default to GPU index `3`. GPU execution also requires an NVIDIA driver compatible with the installed PyTorch build.
+
+To select another configuration, use `CONFIG_PATH` and `MODEL`, for example:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 CONFIG_PATH=relaxnn/config/euler.py MODEL=euler_v3 \
+    uv run bash relaxnn/run_main.sh
+```
+
+Output paths, model settings, and training schedules are defined in the selected configuration file. Evaluation requires the run directory containing `config.json` and a saved checkpoint.
+
+Reference data were generated with [Clawpack](https://www.clawpack.org/). Dataset parameters and column descriptions are in [data information.txt](data/clawpack_data/data%20information.txt). The optional WPINN implementation is maintained on the [wpinn branch](https://github.com/zhounan-sjtu/relaxnn/tree/wpinn).
 
 Citation
 -------
@@ -72,7 +102,7 @@ Citation
 Authors
 -------
 
-* Nan Zhou | [@nan](https://github.com/zhounan-sjtu)
+* Nan Zhou | [@batnan](https://github.com/zhounan-sjtu)
 * Zheng Ma | [@mazheng](https://github.com/mazhengcn)
 
 
